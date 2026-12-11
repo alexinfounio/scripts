@@ -18,6 +18,8 @@ $OfficeFile  = "Office2019.exe"         # nombre del archivo dentro del Release
 $OfficeArgs  = ""                      # Argumentos de instalación silenciosa si tu exe los admite
 $Home_URL    = "https://www.google.cat"
 $Search_URL  = "https://www.google.cat/search?q={searchTerms}"
+$BloquearBuscadorChrome = $false   # $true = Google fijo (el usuario no puede cambiarlo)
+$BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
 # =========================================================
 
 $ErrorActionPreference = "Stop"
@@ -104,17 +106,28 @@ if (-not $instalado) { Write-Warning "No se detecta Word tras la instalación. R
 Step 3 "Configurando Chrome, Edge y Firefox"
 
 # Chrome y Edge (políticas por registro)
-foreach ($root in @("HKLM:\SOFTWARE\Policies\Google\Chrome", "HKLM:\SOFTWARE\Policies\Microsoft\Edge")) {
+foreach ($b in @(
+    @{ Root = "HKLM:\SOFTWARE\Policies\Google\Chrome";  Bloquear = $BloquearBuscadorChrome },
+    @{ Root = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"; Bloquear = $BloquearBuscadorEdge })) {
+    $root = $b.Root
     Set-Reg $root "HomepageLocation"              $Home_URL
     Set-Reg $root "HomepageIsNewTabPage"          0 "DWord"
     Set-Reg $root "ShowHomeButton"                1 "DWord"
     Set-Reg $root "RestoreOnStartup"              4 "DWord"
     Set-Reg "$root\RestoreOnStartupURLs" "1"      $Home_URL
-    Set-Reg $root "DefaultSearchProviderEnabled"  1 "DWord"
-    Set-Reg $root "DefaultSearchProviderName"     "Google"
-    Set-Reg $root "DefaultSearchProviderKeyword"  "google.cat"
-    Set-Reg $root "DefaultSearchProviderSearchURL" $Search_URL
     Set-Reg $root "NewTabPageLocation"            $Home_URL
+
+    $claves = @("DefaultSearchProviderEnabled", "DefaultSearchProviderName",
+                "DefaultSearchProviderKeyword", "DefaultSearchProviderSearchURL")
+    if ($b.Bloquear) {
+        Set-Reg $root "DefaultSearchProviderEnabled"   1 "DWord"
+        Set-Reg $root "DefaultSearchProviderName"      "Google"
+        Set-Reg $root "DefaultSearchProviderKeyword"   "google.cat"
+        Set-Reg $root "DefaultSearchProviderSearchURL" $Search_URL
+    } else {
+        # Sin bloqueo: se quitan las claves por si una ejecución anterior las puso
+        foreach ($c in $claves) { Remove-ItemProperty -Path $root -Name $c -ErrorAction SilentlyContinue }
+    }
 }
 # Edge: sin asistente de primer inicio
 Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "HideFirstRunExperience" 1 "DWord"
@@ -132,7 +145,6 @@ if ($ffDir) {
     "Homepage": { "URL": "$Home_URL", "Locked": false, "StartPage": "homepage" },
     "SearchEngines": {
       "Default": "Google",
-      "PreventInstalls": true,
       "Remove": ["Bing", "DuckDuckGo", "Amazon.es", "Amazon.com", "eBay", "Wikipedia (es)", "Wikipedia (ca)", "Wikipedia (en)", "Qwant", "Ecosia", "Yahoo"]
     }
   }
