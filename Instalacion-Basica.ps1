@@ -33,11 +33,23 @@ New-Item -Path $WorkDir -ItemType Directory -Force | Out-Null
 $NiniteExe  = Join-Path $WorkDir $NiniteFile
 $OfficeExe  = Join-Path $WorkDir $OfficeFile
 
-$secure = Read-Host "Token de GitHub (solo lectura)" -AsSecureString
-$Token  = [System.Net.NetworkCredential]::new("", $secure).Password
+# El token se toma de la variable GH_TOKEN; si no existe, se pide en pantalla (visible)
+$Token = $env:GH_TOKEN
+if (-not $Token) { $Token = Read-Host "Token de GitHub (pega con clic derecho; Intro si el repo es publico)" }
+$Token  = ($Token -replace '[^\x21-\x7E]', '')   # quita espacios, saltos de línea y caracteres de control
+if ($Token -and ($Token.Length -lt 30 -or $Token -notmatch '^[A-Za-z0-9_]+$')) {
+    throw "El token no parece válido (longitud $($Token.Length)). Cópialo de nuevo desde GitHub y pégalo con clic derecho."
+}
 
 function Get-ReleaseAsset($nombre, $destino) {
     Write-Host "Descargando $nombre ..."
+    if (-not $Token) {
+        # Sin token: el Release debe ser publico
+        $url = "https://github.com/$GH_Owner/$GH_Repo/releases/download/$GH_Tag/$nombre"
+        & curl.exe -L -s -S --fail -o $destino $url
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $destino)) { throw "Falló la descarga de $nombre (¿el repo es público?)" }
+        return
+    }
     $h   = @{ Authorization = "Bearer $Token"; Accept = "application/vnd.github+json" }
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$GH_Owner/$GH_Repo/releases/tags/$GH_Tag" -Headers $h
     $a   = $rel.assets | Where-Object { $_.name -eq $nombre }
