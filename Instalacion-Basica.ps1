@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados (manual)
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -169,19 +169,15 @@ foreach ($app in $bloat) {
 # ---------------------------------------------------------
 # PASO 5: Aplicaciones predeterminadas (Chrome + Acrobat)
 # ---------------------------------------------------------
-Step 5 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
-# Windows 10/11 protege estas asociaciones con un hash, así que usamos SetUserFTA
-$tool = Join-Path $env:TEMP "SetUserFTA\SetUserFTA.exe"
-if (-not (Test-Path $tool)) {
-    $zip = Join-Path $env:TEMP "SetUserFTA.zip"
-    Invoke-WebRequest -Uri "https://kolbi.cz/SetUserFTA.zip" -OutFile $zip
-    Expand-Archive -Path $zip -DestinationPath (Join-Path $env:TEMP "SetUserFTA") -Force
-}
-
-foreach ($ext in @("http", "https", ".htm", ".html")) {
-    & $tool $ext ChromeHTML
-}
-& $tool ".pdf" "AcroExch.Document.DC"
+Step 5 "Predeterminados: Chrome y Adobe Acrobat (manual)"
+# Desde 2024 Windows 11 bloquea (UCPD.sys) que un script cambie el navegador y el PDF
+# predeterminados, así que se abre la pantalla de Windows para hacerlo en dos clics.
+Write-Host ""
+Write-Host "Se va a abrir Configuración > Aplicaciones predeterminadas." -ForegroundColor Yellow
+Write-Host "  1) Busca 'Google Chrome' y pulsa 'Establecer como predeterminado'."
+Write-Host "  2) En el buscador de la parte superior escribe '.pdf' y elige Adobe Acrobat."
+Start-Process "ms-settings:defaultapps"
+Read-Host "Cuando hayas terminado, pulsa Intro"
 
 Write-Host ""
 Write-Host "Instalación básica completada. Se recomienda reiniciar el equipo." -ForegroundColor Green
