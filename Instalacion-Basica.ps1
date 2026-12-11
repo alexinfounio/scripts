@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -20,6 +20,7 @@ $Home_URL    = "https://www.google.cat"
 $Search_URL  = "https://www.google.cat/search?q={searchTerms}"
 $BloquearBuscadorChrome = $false   # $true = Google fijo (el usuario no puede cambiarlo)
 $BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
+$ServiciosExcluidos     = @()      # Servicios a NO deshabilitar (nombre o parte con *), p. ej. "*Realtek*", "*NVIDIA*", "AnyDesk"
 # =========================================================
 
 $ErrorActionPreference = "Stop"
@@ -186,9 +187,144 @@ foreach ($app in $bloat) {
 }
 
 # ---------------------------------------------------------
-# PASO 5: Aplicaciones predeterminadas (Chrome + Acrobat)
+# PASO 5: Sonidos del sistema (esquema "Sin sonido")
 # ---------------------------------------------------------
-Step 5 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
+Step 5 "Desactivando los sonidos del sistema"
+Set-ItemProperty -Path "HKCU:\AppEvents\Schemes" -Name "(default)" -Value ".None"
+Get-ChildItem -Path "HKCU:\AppEvents\Schemes\Apps" -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -eq ".Current" } |
+    ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "(default)" -Value "" -ErrorAction SilentlyContinue }
+# Sonido de inicio de Windows
+Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\BootAnimation" "DisableStartupSound" 1 "DWord"
+Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "DisableStartupSound" 1 "DWord"
+Write-Host "Sonidos desactivados para el usuario actual."
+
+# ---------------------------------------------------------
+# PASO 6: Arranque y servicios (equivalente a msconfig)
+# ---------------------------------------------------------
+Step 6 "Configurando arranque y servicios"
+$DataDir = Join-Path $env:ProgramData "InstalacionBasica"
+New-Item -Path $DataDir -ItemType Directory -Force | Out-Null
+
+# --- Detectar el antivirus instalado (para no tocarlo) ---
+$avKeywords = @(); $avPaths = @(); $avDefender = $false
+try   { $avList = @(Get-CimInstance -Namespace "root/SecurityCenter2" -ClassName "AntiVirusProduct" -ErrorAction Stop) }
+catch { $avList = @(); Write-Warning "No se pudo consultar el antivirus instalado." }
+foreach ($av in $avList) {
+    $nombre = [string]$av.displayName
+    Write-Host "  Antivirus detectado: $nombre"
+    if ($nombre -match 'Defender|Windows Security|Seguridad de Windows') { $avDefender = $true; continue }
+    $primera = ($nombre -split '\s+')[0]
+    if ($primera.Length -ge 4) { $avKeywords += $primera }
+    $exeAv = [string]$av.pathToSignedProductExe
+    if ($exeAv -match '^[A-Za-z]:\\') {
+        $dir   = Split-Path -Parent $exeAv
+        $padre = Split-Path -Parent $dir
+        if ($padre -and $padre -notmatch '^[A-Za-z]:\\(Program Files( \(x86\))?)?$') { $avPaths += $padre } else { $avPaths += $dir }
+    }
+}
+if ($avList.Count -eq 0) { $avDefender = $true }
+
+function Test-IsAV([string]$texto) {
+    foreach ($k in $avKeywords) { if ($texto.IndexOf($k, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }
+    foreach ($p in $avPaths)    { if ($texto.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }
+    return $false
+}
+
+# --- Arrancar con el máximo de procesadores ---
+$cpus = (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
+& bcdedit.exe /set '{current}' numproc $cpus | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Host "Arranque configurado con $cpus procesadores." }
+else { Write-Warning "No se pudo cambiar el número de procesadores de arranque." }
+
+# --- Deshabilitar servicios que no son de Microsoft (salvo antivirus) ---
+function Get-ExePath([string]$pathName) {
+    if (-not $pathName) { return $null }
+    if ($pathName -match '^\s*"([^"]+)"')       { $e = $Matches[1] }
+    elseif ($pathName -match '^\s*(.+?\.exe)\b') { $e = $Matches[1] }
+    else { return $null }
+    return [Environment]::ExpandEnvironmentVariables($e)
+}
+
+$copia = @()
+$servicios = Get-CimInstance Win32_Service | Where-Object { $_.StartMode -ne "Disabled" }
+foreach ($svc in $servicios) {
+    $exe = Get-ExePath $svc.PathName
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { continue }
+    $empresa = (Get-Item -LiteralPath $exe).VersionInfo.CompanyName
+    if ($empresa -match "Microsoft") { continue }
+
+    if (Test-IsAV "$($svc.Name) $($svc.DisplayName) $($svc.PathName)") {
+        Write-Host "  conservado (antivirus): $($svc.DisplayName)"; continue
+    }
+    $excluido = $false
+    foreach ($pat in $ServiciosExcluidos) { if ($svc.Name -like $pat -or $svc.DisplayName -like $pat) { $excluido = $true } }
+    if ($excluido) { Write-Host "  conservado (lista de exclusión): $($svc.DisplayName)"; continue }
+
+    $modoOriginal = if ($svc.StartMode -eq "Auto") { "Automatic" } else { $svc.StartMode }
+    try {
+        Set-Service -Name $svc.Name -StartupType Disabled -ErrorAction Stop
+        $copia += [pscustomobject]@{ Name = $svc.Name; DisplayName = $svc.DisplayName; StartMode = $modoOriginal }
+        Write-Host "  deshabilitado: $($svc.DisplayName)"
+    } catch {
+        Write-Warning "  no se pudo deshabilitar: $($svc.DisplayName)"
+    }
+}
+if ($copia.Count -gt 0) {
+    $copia | Export-Csv -Path (Join-Path $DataDir "servicios-originales.csv") -NoTypeInformation -Encoding UTF8
+    Write-Host "Copia de seguridad: $DataDir\servicios-originales.csv" -ForegroundColor Yellow
+}
+
+# ---------------------------------------------------------
+# PASO 7: Apps de inicio (todas deshabilitadas salvo el antivirus)
+# ---------------------------------------------------------
+Step 7 "Deshabilitando apps de inicio"
+# Se marcan como "Deshabilitado" igual que hace el Administrador de tareas (se pueden reactivar allí)
+$bytesOff = [byte[]](3,0,0,0) + [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())
+$apr = "SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
+
+function Disable-Inicio($rutaAprobado, $nombre, $textoAv) {
+    if (Test-IsAV "$nombre $textoAv") { Write-Host "  conservado (antivirus): $nombre"; return }
+    if ($avDefender -and $nombre -eq "SecurityHealth") { Write-Host "  conservado (Seguridad de Windows): $nombre"; return }
+    if (-not (Test-Path $rutaAprobado)) { New-Item -Path $rutaAprobado -Force | Out-Null }
+    New-ItemProperty -Path $rutaAprobado -Name $nombre -PropertyType Binary -Value $bytesOff -Force | Out-Null
+    Write-Host "  deshabilitado: $nombre"
+}
+
+# Claves Run
+$claves = @(
+    @{ Run = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run";              Apr = "HKCU:\$apr\Run"   },
+    @{ Run = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run";              Apr = "HKLM:\$apr\Run"   },
+    @{ Run = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";  Apr = "HKLM:\$apr\Run32" }
+)
+foreach ($c in $claves) {
+    if (-not (Test-Path $c.Run)) { continue }
+    $item = Get-Item $c.Run
+    foreach ($nombre in $item.GetValueNames()) {
+        if (-not $nombre) { continue }
+        Disable-Inicio $c.Apr $nombre ([string]$item.GetValue($nombre))
+    }
+}
+
+# Carpetas de inicio
+$wsh = New-Object -ComObject WScript.Shell
+$carpetas = @(
+    @{ Dir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup";      Apr = "HKCU:\$apr\StartupFolder" },
+    @{ Dir = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp";  Apr = "HKLM:\$apr\StartupFolder" }
+)
+foreach ($f in $carpetas) {
+    if (-not (Test-Path $f.Dir)) { continue }
+    foreach ($archivo in Get-ChildItem -LiteralPath $f.Dir -File -Force | Where-Object { $_.Name -ne "desktop.ini" }) {
+        $destino = ""
+        if ($archivo.Extension -eq ".lnk") { $destino = $wsh.CreateShortcut($archivo.FullName).TargetPath }
+        Disable-Inicio $f.Apr $archivo.Name $destino
+    }
+}
+
+# ---------------------------------------------------------
+# PASO 8: Aplicaciones predeterminadas (Chrome + Acrobat)
+# ---------------------------------------------------------
+Step 8 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
 # Windows 11 bloquea (UCPD.sys) los cambios por script en el registro del usuario, pero
 # permite la política oficial "DefaultAssociationsConfiguration" (se aplica al iniciar sesión).
 $assocDir = Join-Path $env:ProgramData "InstalacionBasica"
