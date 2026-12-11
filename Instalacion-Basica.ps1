@@ -10,7 +10,7 @@
 #>
 
 # ===================== CONFIGURACIÓN =====================
-$GH_Owner    = "TU_USUARIO"            # tu usuario de GitHub
+$GH_Owner    = "alexinfounio"            # tu usuario de GitHub
 $GH_Repo     = "instaladores"          # repo PRIVADO donde está el Release con los .exe
 $GH_Tag      = "v1"                    # etiqueta del Release
 $NiniteFile  = "ninite.exe"            # nombre del archivo dentro del Release
