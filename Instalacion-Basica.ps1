@@ -4,13 +4,13 @@
   Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados
 
   Uso (PowerShell como administrador):
-    irm https://raw.githubusercontent.com/TU_USUARIO/TU_REPO_PUBLICO/main/Instalacion-Basica.ps1 | iex
+    irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
 
   Los .exe se descargan solos desde un Release de un repo privado (pide un token).
 #>
 
 # ===================== CONFIGURACIÓN =====================
-$GH_Owner    = "alexinfounio"            # tu usuario de GitHub
+$GH_Owner    = "alexinfounio"          # tu usuario de GitHub
 $GH_Repo     = "instaladores"          # repo PRIVADO donde está el Release con los .exe
 $GH_Tag      = "v1"                    # etiqueta del Release
 $NiniteFile  = "ninite.exe"            # nombre del archivo dentro del Release
