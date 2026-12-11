@@ -49,7 +49,7 @@ function Get-ReleaseAsset($nombre, $destino) {
 
 function Step($n, $texto) {
     Write-Host ""
-    Write-Host "=== PASO ${n}: $texto ===" -ForegroundColor Cyan
+    Write-Host ("=== PASO " + $n + ": " + $texto + " ===") -ForegroundColor Cyan
 }
 
 function Set-Reg($path, $name, $value, $type = "String") {
