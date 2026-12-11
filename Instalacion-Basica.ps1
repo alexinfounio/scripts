@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados (manual)
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Predeterminados
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -169,15 +169,30 @@ foreach ($app in $bloat) {
 # ---------------------------------------------------------
 # PASO 5: Aplicaciones predeterminadas (Chrome + Acrobat)
 # ---------------------------------------------------------
-Step 5 "Predeterminados: Chrome y Adobe Acrobat (manual)"
-# Desde 2024 Windows 11 bloquea (UCPD.sys) que un script cambie el navegador y el PDF
-# predeterminados, así que se abre la pantalla de Windows para hacerlo en dos clics.
-Write-Host ""
-Write-Host "Se va a abrir Configuración > Aplicaciones predeterminadas." -ForegroundColor Yellow
-Write-Host "  1) Busca 'Google Chrome' y pulsa 'Establecer como predeterminado'."
-Write-Host "  2) En el buscador de la parte superior escribe '.pdf' y elige Adobe Acrobat."
-Start-Process "ms-settings:defaultapps"
-Read-Host "Cuando hayas terminado, pulsa Intro"
+Step 5 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
+# Windows 11 bloquea (UCPD.sys) los cambios por script en el registro del usuario, pero
+# permite la política oficial "DefaultAssociationsConfiguration" (se aplica al iniciar sesión).
+$assocDir = Join-Path $env:ProgramData "InstalacionBasica"
+New-Item -Path $assocDir -ItemType Directory -Force | Out-Null
+$assocXml = Join-Path $assocDir "DefaultAssociations.xml"
+
+@"
+<?xml version="1.0" encoding="UTF-8"?>
+<DefaultAssociations>
+  <Association Identifier="http"  ProgId="ChromeHTML" ApplicationName="Google Chrome" />
+  <Association Identifier="https" ProgId="ChromeHTML" ApplicationName="Google Chrome" />
+  <Association Identifier=".htm"  ProgId="ChromeHTML" ApplicationName="Google Chrome" />
+  <Association Identifier=".html" ProgId="ChromeHTML" ApplicationName="Google Chrome" />
+  <Association Identifier=".pdf"  ProgId="AcroExch.Document.DC" ApplicationName="Adobe Acrobat" />
+</DefaultAssociations>
+"@ | Set-Content -Path $assocXml -Encoding UTF8
+
+# Política para los usuarios existentes (se aplica en el próximo inicio de sesión)
+Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "DefaultAssociationsConfiguration" $assocXml
+# Y para los usuarios nuevos que se creen en este equipo
+& dism.exe /Online /Import-DefaultAppAssociations:"$assocXml" | Out-Null
+
+Write-Host "Asociaciones configuradas. Se aplicarán al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 Write-Host ""
-Write-Host "Instalación básica completada. Se recomienda reiniciar el equipo." -ForegroundColor Green
+Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
