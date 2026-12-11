@@ -114,7 +114,10 @@ foreach ($root in @("HKLM:\SOFTWARE\Policies\Google\Chrome", "HKLM:\SOFTWARE\Pol
     Set-Reg $root "DefaultSearchProviderName"     "Google"
     Set-Reg $root "DefaultSearchProviderKeyword"  "google.cat"
     Set-Reg $root "DefaultSearchProviderSearchURL" $Search_URL
+    Set-Reg $root "NewTabPageLocation"            $Home_URL
 }
+# Edge: sin asistente de primer inicio
+Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "HideFirstRunExperience" 1 "DWord"
 Write-Host "Chrome y Edge configurados."
 
 # Firefox (policies.json)
@@ -127,7 +130,11 @@ if ($ffDir) {
 {
   "policies": {
     "Homepage": { "URL": "$Home_URL", "Locked": false, "StartPage": "homepage" },
-    "SearchEngines": { "Default": "Google" }
+    "SearchEngines": {
+      "Default": "Google",
+      "PreventInstalls": true,
+      "Remove": ["Bing", "DuckDuckGo", "Amazon.es", "Amazon.com", "eBay", "Wikipedia (es)", "Wikipedia (ca)", "Wikipedia (en)", "Qwant", "Ecosia", "Yahoo"]
+    }
   }
 }
 "@
