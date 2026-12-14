@@ -1,7 +1,8 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados  9) Barra de tareas  10) Comprobar drivers  11) Limpieza de temporales
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Energía  7) Arranque/servicios
+         8) Apps de inicio  9) Predeterminados  10) Barra de tareas  11) Comprobar drivers  12) Limpieza de temporales
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -21,6 +22,9 @@ $Search_URL  = "https://www.google.cat/search?q={searchTerms}"
 $BloquearBuscadorChrome = $false   # $true = Google fijo (el usuario no puede cambiarlo)
 $BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
 $ServiciosExcluidos     = @()      # Servicios a NO deshabilitar (nombre o parte con *), p. ej. "*Realtek*", "*NVIDIA*", "AnyDesk"
+$TipoEquipo             = "auto"   # "auto" (detecta batería), "pc" o "portatil"
+$PantallaCorrienteMin   = 20       # minutos hasta apagar pantalla con corriente (PC y portátil)
+$PantallaBateriaMin     = 10       # minutos hasta apagar pantalla con batería (solo portátil)
 $PermitirDesanclar     = $false   # $true = el usuario puede quitar los iconos anclados (solo Windows 11 24H2/23H2 con KB5060829/KB5060826)
 # =========================================================
 
@@ -202,7 +206,25 @@ foreach ($b in @(
 }
 # Edge: sin asistente de primer inicio
 Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "HideFirstRunExperience" 1 "DWord"
-Write-Host "Chrome y Edge configurados."
+Write-Host "Políticas de Chrome y Edge escritas (solo las aplican navegadores en PCs gestionados)."
+
+# Chrome en un PC normal: archivo initial_preferences (se lee al crear el perfil, no bloquea nada)
+$chromeDir = @("C:\Program Files\Google\Chrome\Application", "C:\Program Files (x86)\Google\Chrome\Application") |
+             Where-Object { Test-Path "$_\chrome.exe" } | Select-Object -First 1
+if ($chromeDir) {
+    $prefs = @"
+{
+  "homepage": "$Home_URL",
+  "homepage_is_newtabpage": false,
+  "browser": { "show_home_button": true },
+  "session": { "restore_on_startup": 4, "startup_urls": [ "$Home_URL" ] }
+}
+"@
+    [IO.File]::WriteAllText((Join-Path $chromeDir "initial_preferences"), $prefs, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "Chrome: página de inicio y arranque configurados (initial_preferences)."
+} else {
+    Write-Warning "Chrome no está instalado; se omite."
+}
 
 # Firefox (policies.json)
 $ffDir = @("C:\Program Files\Mozilla Firefox", "C:\Program Files (x86)\Mozilla Firefox") |
@@ -221,7 +243,7 @@ if ($ffDir) {
   }
 }
 "@
-    Set-Content -Path (Join-Path $dist "policies.json") -Value $json -Encoding UTF8
+    [IO.File]::WriteAllText((Join-Path $dist "policies.json"), $json, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Firefox configurado."
 } else {
     Write-Warning "Firefox no está instalado; se omite."
@@ -270,9 +292,38 @@ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "Disab
 Write-Host "Sonidos desactivados para el usuario actual."
 
 # ---------------------------------------------------------
-# PASO 6: Arranque y servicios (equivalente a msconfig)
+# PASO 6: Plan de energía
 # ---------------------------------------------------------
-Step 6 "Configurando arranque y servicios"
+Step 6 "Configurando el plan de energía"
+$esPortatil = switch ($TipoEquipo) {
+    "pc"       { $false }
+    "portatil" { $true }
+    default    { [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue) }
+}
+Write-Host ("Tipo de equipo: " + $(if ($esPortatil) { "portátil" } else { "sobremesa" }))
+
+function Set-Energia([string]$opcion, [int]$minutos) {
+    & powercfg.exe /change $opcion $minutos
+    if ($LASTEXITCODE -ne 0) { Write-Warning "powercfg no pudo aplicar $opcion" }
+}
+# Con corriente (igual en PC y portátil): pantalla a los N min; suspender, hibernar y apagar disco: nunca (0)
+Set-Energia "monitor-timeout-ac"   $PantallaCorrienteMin
+Set-Energia "standby-timeout-ac"   0
+Set-Energia "hibernate-timeout-ac" 0
+Set-Energia "disk-timeout-ac"      0
+# Con batería (solo portátil): pantalla a los N min; suspender, hibernar y apagar disco: nunca (0)
+if ($esPortatil) {
+    Set-Energia "monitor-timeout-dc"   $PantallaBateriaMin
+    Set-Energia "standby-timeout-dc"   0
+    Set-Energia "hibernate-timeout-dc" 0
+    Set-Energia "disk-timeout-dc"      0
+}
+Write-Host "Plan de energía configurado."
+
+# ---------------------------------------------------------
+# PASO 7: Arranque y servicios (equivalente a msconfig)
+# ---------------------------------------------------------
+Step 7 "Configurando arranque y servicios"
 $DataDir = Join-Path $env:ProgramData "InstalacionBasica"
 New-Item -Path $DataDir -ItemType Directory -Force | Out-Null
 
@@ -346,9 +397,9 @@ if ($copia.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 7: Apps de inicio (todas deshabilitadas salvo el antivirus)
+# PASO 8: Apps de inicio (todas deshabilitadas salvo el antivirus)
 # ---------------------------------------------------------
-Step 7 "Deshabilitando apps de inicio"
+Step 8 "Deshabilitando apps de inicio"
 # Se marcan como "Deshabilitado" igual que hace el Administrador de tareas (se pueden reactivar allí)
 $bytesOff = [byte[]](3,0,0,0) + [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())
 $apr = "SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
@@ -392,9 +443,9 @@ foreach ($f in $carpetas) {
 }
 
 # ---------------------------------------------------------
-# PASO 8: Aplicaciones predeterminadas (Chrome + Acrobat)
+# PASO 9: Aplicaciones predeterminadas (Chrome + Acrobat)
 # ---------------------------------------------------------
-Step 8 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
+Step 9 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
 # Windows 11 bloquea (UCPD.sys) los cambios por script en el registro del usuario, pero
 # permite la política oficial "DefaultAssociationsConfiguration" (se aplica al iniciar sesión).
 $assocDir = Join-Path $env:ProgramData "InstalacionBasica"
@@ -420,9 +471,9 @@ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "DefaultAssociationsC
 Write-Host "Asociaciones configuradas. Se aplicarán al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 # ---------------------------------------------------------
-# PASO 9: Barra de tareas (Edge, Chrome, Firefox, Explorador de archivos)
+# PASO 10: Barra de tareas (Edge, Chrome, Firefox, Explorador de archivos)
 # ---------------------------------------------------------
-Step 9 "Anclando apps en la barra de tareas"
+Step 10 "Anclando apps en la barra de tareas"
 # Método oficial de Microsoft: XML de diseño de la barra + política "Start Layout".
 # Se aplica al cerrar sesión / reiniciar y sustituye los iconos anclados por defecto.
 $menuInicio = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"
@@ -463,9 +514,9 @@ Set-Reg $polExplorer "LockedStartLayout" 1 "DWord"
 Write-Host "Barra de tareas configurada: Edge, Chrome, Firefox, Explorador. Se aplica al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 # ---------------------------------------------------------
-# PASO 10: Comprobar drivers
+# PASO 11: Comprobar drivers
 # ---------------------------------------------------------
-Step 10 "Comprobando drivers"
+Step 11 "Comprobando drivers"
 $avisoDrivers = @()
 $textoError = @{
     1 = "mal configurado"; 3 = "driver dañado o falta de memoria"; 10 = "no puede iniciarse"
@@ -505,9 +556,9 @@ if ($avisoDrivers.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 11: Limpieza de temporales (siempre el último paso)
+# PASO 12: Limpieza de temporales (siempre el último paso)
 # ---------------------------------------------------------
-Step 11 "Limpiando archivos temporales"
+Step 12 "Limpiando archivos temporales"
 $carpetasTemp = @(
     (Join-Path $env:SystemRoot "Temp"),
     (Join-Path $env:SystemRoot "Prefetch"),
@@ -524,5 +575,5 @@ foreach ($carpeta in $carpetasTemp) {
 Write-Host ""
 Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
 if ($avisoDrivers.Count -gt 0) {
-    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 10." -ForegroundColor Red
+    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 11." -ForegroundColor Red
 }
