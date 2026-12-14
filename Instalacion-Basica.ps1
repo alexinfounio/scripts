@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados  9) Comprobar drivers  10) Limpieza de temporales
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -349,5 +349,67 @@ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "DefaultAssociationsC
 
 Write-Host "Asociaciones configuradas. Se aplicarán al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
+# ---------------------------------------------------------
+# PASO 9: Comprobar drivers
+# ---------------------------------------------------------
+Step 9 "Comprobando drivers"
+$avisoDrivers = @()
+$textoError = @{
+    1 = "mal configurado"; 3 = "driver dañado o falta de memoria"; 10 = "no puede iniciarse"
+    12 = "conflicto de recursos"; 14 = "requiere reiniciar"; 18 = "hay que reinstalar el driver"
+    19 = "registro dañado"; 28 = "sin driver instalado"; 31 = "no funciona correctamente"
+    32 = "servicio del driver deshabilitado"; 39 = "driver dañado o ausente"
+    43 = "Windows lo detuvo por un problema"; 52 = "driver sin firma válida"
+}
+
+# a) Dispositivos con error (se ignoran los deshabilitados a propósito y los no conectados)
+$conError = @(Get-CimInstance Win32_PnPEntity |
+    Where-Object { $_.ConfigManagerErrorCode -and ($_.ConfigManagerErrorCode -notin 22, 24, 45) })
+foreach ($d in $conError) {
+    $cod    = [int]$d.ConfigManagerErrorCode
+    $motivo = if ($textoError.ContainsKey($cod)) { $textoError[$cod] } else { "código de error $cod" }
+    $nombre = if ($d.Name) { $d.Name } else { "Dispositivo desconocido" }
+    $avisoDrivers += "$nombre ($motivo)"
+}
+
+# b) Drivers más nuevos que ofrece Windows Update (solo se consulta, no se instala nada)
+Write-Host "Consultando Windows Update (puede tardar un minuto)..."
+try {
+    $sesion   = New-Object -ComObject Microsoft.Update.Session
+    $buscador = $sesion.CreateUpdateSearcher()
+    $res      = $buscador.Search("IsInstalled=0 and Type='Driver'")
+    foreach ($u in $res.Updates) { $avisoDrivers += "Actualización de driver pendiente: $($u.Title)" }
+} catch {
+    Write-Warning "No se pudo consultar Windows Update (¿sin conexión?): comprueba los drivers a mano."
+}
+
+if ($avisoDrivers.Count -gt 0) {
+    Write-Host ""
+    Write-Host "ATENCIÓN: faltan drivers o hay drivers sin actualizar:" -ForegroundColor Red
+    foreach ($linea in $avisoDrivers) { Write-Host "  - $linea" -ForegroundColor Red }
+} else {
+    Write-Host "Drivers correctos: no hay dispositivos con error ni drivers pendientes." -ForegroundColor Green
+}
+
+# ---------------------------------------------------------
+# PASO 10: Limpieza de temporales (siempre el último paso)
+# ---------------------------------------------------------
+Step 10 "Limpiando archivos temporales"
+$carpetasTemp = @(
+    (Join-Path $env:SystemRoot "Temp"),
+    (Join-Path $env:SystemRoot "Prefetch"),
+    (Join-Path $env:LOCALAPPDATA "Temp")
+)
+foreach ($carpeta in $carpetasTemp) {
+    if (-not (Test-Path -LiteralPath $carpeta)) { continue }
+    Write-Host "  limpiando: $carpeta"
+    # Lo que esté en uso se omite sin dar error
+    Get-ChildItem -LiteralPath $carpeta -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host ""
 Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
+if ($avisoDrivers.Count -gt 0) {
+    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 9." -ForegroundColor Red
+}
