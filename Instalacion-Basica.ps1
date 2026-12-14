@@ -72,14 +72,83 @@ function Set-Reg($path, $name, $value, $type = "String") {
     New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null
 }
 
+# --- Ejecuta Ninite y lo cierra solo cuando ha terminado de instalar ---
+function Invoke-BotonCerrar($procesos) {
+    foreach ($pr in $procesos) {
+        $pr.Refresh()
+        if ($pr.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        try {
+            $raiz = [System.Windows.Automation.AutomationElement]::FromHandle($pr.MainWindowHandle)
+            $cond = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button)
+            foreach ($b in $raiz.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+                $n = $b.Current.Name -replace '&', ''
+                if ($b.Current.IsEnabled -and $n -match '^(Close|Cerrar|Tancar|Done|Finish|Finalizar|Listo|Hecho|OK|Aceptar)$') {
+                    $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    return $true
+                }
+            }
+        } catch { }
+    }
+    return $false
+}
+
+function Wait-Ninite([string]$exe) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $nombre = [IO.Path]::GetFileNameWithoutExtension($exe)
+    Start-Process -FilePath $exe | Out-Null
+    $inicio = Get-Date; $sinHijos = 0; $inactivo = 0; $vistoHijo = $false; $ultimoIO = -1
+
+    while ($true) {
+        Start-Sleep -Seconds 3
+        $ninite = @(Get-Process -Name $nombre -ErrorAction SilentlyContinue)
+        if ($ninite.Count -eq 0) { return }          # Ninite ya se ha cerrado
+        if (((Get-Date) - $inicio).TotalMinutes -gt 60) {
+            Write-Warning "Ninite lleva más de 60 minutos; se continúa sin esperarlo."
+            $ninite | Stop-Process -Force -ErrorAction SilentlyContinue
+            return
+        }
+
+        # ¿Hay instaladores de las apps ejecutándose (procesos hijos de Ninite)?
+        $todos = @(Get-CimInstance Win32_Process)
+        $nivel = @($ninite | ForEach-Object { $_.Id })
+        $desc  = @()
+        for ($d = 0; $d -lt 6 -and $nivel.Count -gt 0; $d++) {
+            $hijos = @($todos | Where-Object { $nivel -contains [int]$_.ParentProcessId -and $_.Name -ne "conhost.exe" })
+            $desc += $hijos
+            $nivel = @($hijos | ForEach-Object { [int]$_.ProcessId })
+        }
+        $extra = @($desc | Where-Object { $_.Name -notlike "$nombre*" })
+        if ($extra.Count -gt 0) { $vistoHijo = $true; $sinHijos = 0 } else { $sinHijos += 3 }
+
+        # ¿Ninite está descargando/escribiendo? (si su actividad de E/S no cambia, está parado)
+        $io = ($todos | Where-Object { $ninite.Id -contains [int]$_.ProcessId } |
+               ForEach-Object { [uint64]$_.ReadTransferCount + [uint64]$_.WriteTransferCount } |
+               Measure-Object -Sum).Sum
+        if ($io -eq $ultimoIO) { $inactivo += 3 } else { $inactivo = 0 }
+        $ultimoIO = $io
+
+        # 1) Ya instaló algo y lleva 20 s sin instaladores: pulsar el botón de cierre
+        if ($vistoHijo -and $sinHijos -ge 20) {
+            if (Invoke-BotonCerrar $ninite) { Start-Sleep -Seconds 5; continue }
+        }
+        # 2) Respaldo: si no hay botón y está parado mucho rato, cerrar la ventana
+        if ($sinHijos -ge 120 -and $inactivo -ge 120 -and ($vistoHijo -or $inactivo -ge 300)) {
+            $ninite | ForEach-Object { [void]$_.CloseMainWindow() }
+            Start-Sleep -Seconds 5
+            Stop-Process -Name $nombre -Force -ErrorAction SilentlyContinue
+            return
+        }
+    }
+}
+
 # ---------------------------------------------------------
 # PASO 1: Ninite
 # ---------------------------------------------------------
 Step 1 "Instalando aplicaciones de Ninite"
 Get-ReleaseAsset $NiniteFile $NiniteExe
-Start-Process -FilePath $NiniteExe -Wait
-# Ninite puede lanzar procesos hijos: esperamos a que terminen
-while (Get-Process | Where-Object { $_.Name -like "Ninite*" }) { Start-Sleep -Seconds 5 }
+Wait-Ninite $NiniteExe
 
 # ---------------------------------------------------------
 # PASO 2: Office 2019
