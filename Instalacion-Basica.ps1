@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados  9) Comprobar drivers  10) Limpieza de temporales
+  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Arranque/servicios  7) Apps de inicio  8) Predeterminados  9) Barra de tareas  10) Comprobar drivers  11) Limpieza de temporales
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -21,6 +21,7 @@ $Search_URL  = "https://www.google.cat/search?q={searchTerms}"
 $BloquearBuscadorChrome = $false   # $true = Google fijo (el usuario no puede cambiarlo)
 $BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
 $ServiciosExcluidos     = @()      # Servicios a NO deshabilitar (nombre o parte con *), p. ej. "*Realtek*", "*NVIDIA*", "AnyDesk"
+$PermitirDesanclar     = $false   # $true = el usuario puede quitar los iconos anclados (solo Windows 11 24H2/23H2 con KB5060829/KB5060826)
 # =========================================================
 
 $ErrorActionPreference = "Stop"
@@ -419,9 +420,52 @@ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "DefaultAssociationsC
 Write-Host "Asociaciones configuradas. Se aplicarán al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 # ---------------------------------------------------------
-# PASO 9: Comprobar drivers
+# PASO 9: Barra de tareas (Edge, Chrome, Firefox, Explorador de archivos)
 # ---------------------------------------------------------
-Step 9 "Comprobando drivers"
+Step 9 "Anclando apps en la barra de tareas"
+# Método oficial de Microsoft: XML de diseño de la barra + política "Start Layout".
+# Se aplica al cerrar sesión / reiniciar y sustituye los iconos anclados por defecto.
+$menuInicio = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"
+foreach ($acceso in @("Google Chrome.lnk", "Firefox.lnk")) {
+    if (-not (Test-Path (Join-Path $menuInicio $acceso))) {
+        Write-Warning "No se encuentra el acceso directo '$acceso' en el menú Inicio: ese icono no aparecerá en la barra."
+    }
+}
+$pg = if ($PermitirDesanclar) { ' PinGeneration="1"' } else { '' }
+$xmlBarra = @"
+<?xml version="1.0" encoding="utf-8"?>
+<LayoutModificationTemplate
+    xmlns="http://schemas.microsoft.com/Start/2014/LayoutModification"
+    xmlns:defaultlayout="http://schemas.microsoft.com/Start/2014/FullDefaultLayout"
+    xmlns:start="http://schemas.microsoft.com/Start/2014/StartLayout"
+    xmlns:taskbar="http://schemas.microsoft.com/Start/2014/TaskbarLayout"
+    Version="1">
+  <CustomTaskbarLayoutCollection PinListPlacement="Replace">
+    <defaultlayout:TaskbarLayout>
+      <taskbar:TaskbarPinList>
+        <taskbar:DesktopApp DesktopApplicationID="MSEdge"$pg />
+        <taskbar:DesktopApp DesktopApplicationLinkPath="%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Google Chrome.lnk"$pg />
+        <taskbar:DesktopApp DesktopApplicationLinkPath="%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Firefox.lnk"$pg />
+        <taskbar:DesktopApp DesktopApplicationID="Microsoft.Windows.Explorer"$pg />
+      </taskbar:TaskbarPinList>
+    </defaultlayout:TaskbarLayout>
+  </CustomTaskbarLayoutCollection>
+</LayoutModificationTemplate>
+"@
+$dirBarra = Join-Path $env:ProgramData "InstalacionBasica"
+New-Item -Path $dirBarra -ItemType Directory -Force | Out-Null
+$xmlBarraPath = Join-Path $dirBarra "TaskbarLayout.xml"
+[IO.File]::WriteAllText($xmlBarraPath, $xmlBarra, (New-Object System.Text.UTF8Encoding($false)))
+
+$polExplorer = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer"
+Set-Reg $polExplorer "StartLayoutFile"   $xmlBarraPath "ExpandString"
+Set-Reg $polExplorer "LockedStartLayout" 1 "DWord"
+Write-Host "Barra de tareas configurada: Edge, Chrome, Firefox, Explorador. Se aplica al reiniciar o cerrar sesión." -ForegroundColor Yellow
+
+# ---------------------------------------------------------
+# PASO 10: Comprobar drivers
+# ---------------------------------------------------------
+Step 10 "Comprobando drivers"
 $avisoDrivers = @()
 $textoError = @{
     1 = "mal configurado"; 3 = "driver dañado o falta de memoria"; 10 = "no puede iniciarse"
@@ -461,9 +505,9 @@ if ($avisoDrivers.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 10: Limpieza de temporales (siempre el último paso)
+# PASO 11: Limpieza de temporales (siempre el último paso)
 # ---------------------------------------------------------
-Step 10 "Limpiando archivos temporales"
+Step 11 "Limpiando archivos temporales"
 $carpetasTemp = @(
     (Join-Path $env:SystemRoot "Temp"),
     (Join-Path $env:SystemRoot "Prefetch"),
@@ -480,5 +524,5 @@ foreach ($carpeta in $carpetasTemp) {
 Write-Host ""
 Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
 if ($avisoDrivers.Count -gt 0) {
-    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 9." -ForegroundColor Red
+    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 10." -ForegroundColor Red
 }
