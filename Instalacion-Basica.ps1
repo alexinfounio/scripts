@@ -18,8 +18,8 @@ $GH_Tag      = "v1"                    # etiqueta del Release
 $NiniteFile  = "ninite.exe"            # nombre del archivo dentro del Release
 $OfficeFile  = "Office2019.exe"         # nombre del archivo dentro del Release
 $OfficeArgs  = ""                      # Argumentos de instalación silenciosa si tu exe los admite
-$Home_URL    = "https://www.google.cat"
-$Search_URL  = "https://www.google.cat/search?q={searchTerms}"
+$Home_URL    = "https://www.google.com/?hl=ca"
+$Search_URL  = "https://www.google.com/search?q={searchTerms}&hl=ca"
 $BloquearBuscadorChrome = $true    # $true = Google fijo (el usuario no puede cambiarlo)
 $BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
 $ServiciosExcluidos     = @()      # Servicios a NO deshabilitar (nombre o parte con *), p. ej. "*Realtek*", "*NVIDIA*", "AnyDesk"
@@ -249,7 +249,7 @@ foreach ($b in @(
     if ($b.Bloquear) {
         Set-Reg $root "DefaultSearchProviderEnabled"   1 "DWord"
         Set-Reg $root "DefaultSearchProviderName"      "Google"
-        Set-Reg $root "DefaultSearchProviderKeyword"   "google.cat"
+        Set-Reg $root "DefaultSearchProviderKeyword"   "google.com"
         Set-Reg $root "DefaultSearchProviderSearchURL" $Search_URL
     } else {
         # Sin bloqueo: se quitan las claves por si una ejecución anterior las puso
