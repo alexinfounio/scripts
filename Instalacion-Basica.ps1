@@ -1,8 +1,9 @@
 #Requires -RunAsAdministrator
 <#
   Instalación básica de Windows 11
-  Orden: 1) Ninite  2) Office 2019  3) Navegadores  4) Bloatware  5) Sonidos  6) Energía  7) Arranque/servicios
-         8) Apps de inicio  9) Predeterminados  10) Barra de tareas  11) Comprobar drivers  12) Limpieza de temporales
+  Orden: 1) Desactivar BitLocker  2) Ninite  3) Office 2019  4) Navegadores  5) Bloatware  6) Sonidos  7) Energía
+         8) Arranque/servicios  9) Apps de inicio  10) Predeterminados  11) Barra de tareas
+         12) Actualizar apps de Microsoft Store  13) Comprobar drivers  14) Limpieza de temporales (siempre los dos últimos)
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -19,7 +20,7 @@ $OfficeFile  = "Office2019.exe"         # nombre del archivo dentro del Release
 $OfficeArgs  = ""                      # Argumentos de instalación silenciosa si tu exe los admite
 $Home_URL    = "https://www.google.cat"
 $Search_URL  = "https://www.google.cat/search?q={searchTerms}"
-$BloquearBuscadorChrome = $false   # $true = Google fijo (el usuario no puede cambiarlo)
+$BloquearBuscadorChrome = $true    # $true = Google fijo (el usuario no puede cambiarlo)
 $BloquearBuscadorEdge   = $true    # Edge usa Bing por defecto: sin bloqueo no se puede poner Google por política
 $ServiciosExcluidos     = @()      # Servicios a NO deshabilitar (nombre o parte con *), p. ej. "*Realtek*", "*NVIDIA*", "AnyDesk"
 $TipoEquipo             = "auto"   # "auto" (detecta batería), "pc" o "portatil"
@@ -149,16 +150,67 @@ function Wait-Ninite([string]$exe) {
 }
 
 # ---------------------------------------------------------
-# PASO 1: Ninite
+# PASO 1: Desactivar BitLocker (antes de instalar nada: el equipo está casi vacío y descifra más rápido)
 # ---------------------------------------------------------
-Step 1 "Instalando aplicaciones de Ninite"
+Step 1 "Desactivando BitLocker"
+# Evita que el cifrado de dispositivo de Windows 11 se vuelva a activar solo al iniciar sesión
+Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker" "PreventDeviceEncryption" 1 "DWord"
+
+$nsBL = "root\CIMV2\Security\MicrosoftVolumeEncryption"
+function Get-EstadoBL($vol) {
+    # ConversionStatus: 0 = descifrado del todo; EncryptionPercentage = % que sigue cifrado
+    Invoke-CimMethod -InputObject $vol -MethodName GetConversionStatus -Arguments @{ PrecisionFactor = 0 }
+}
+try {
+    $volumenes = @(Get-CimInstance -Namespace $nsBL -ClassName Win32_EncryptableVolume -ErrorAction Stop |
+                   Where-Object { $_.DriveLetter })
+    $pendientes = @()
+    foreach ($v in $volumenes) {
+        try {
+            $est = Get-EstadoBL $v
+            if ($est.ConversionStatus -ne 0) { $pendientes += $v.DriveLetter }
+        } catch { Write-Warning "  no se pudo leer el estado de $($v.DriveLetter) (¿bloqueada?)" }
+    }
+
+    if ($pendientes.Count -eq 0) {
+        Write-Host "BitLocker ya está desactivado: no hay unidades cifradas." -ForegroundColor Green
+    } else {
+        foreach ($letra in $pendientes) {
+            Write-Host "  descifrando $letra ..."
+            & manage-bde.exe -off $letra | Out-Null
+        }
+        # Esperar a que termine el descifrado antes de empezar a instalar
+        $limiteBL = (Get-Date).AddMinutes(120)
+        do {
+            Start-Sleep -Seconds 10
+            $restan = @()
+            foreach ($v in $volumenes | Where-Object { $pendientes -contains $_.DriveLetter }) {
+                try {
+                    $est = Get-EstadoBL $v
+                    if ($est.ConversionStatus -ne 0) { $restan += ("{0} {1}%" -f $v.DriveLetter, $est.EncryptionPercentage) }
+                } catch { }
+            }
+            if ($restan.Count -gt 0) { Write-Host ("  descifrando: " + ($restan -join "  ")) }
+        } while ($restan.Count -gt 0 -and (Get-Date) -lt $limiteBL)
+
+        if ($restan.Count -gt 0) { Write-Warning "El descifrado de BitLocker sigue en curso; se continúa con la instalación." }
+        else { Write-Host "BitLocker desactivado y unidades descifradas." -ForegroundColor Green }
+    }
+} catch {
+    Write-Warning "No se pudo consultar BitLocker (¿no disponible en este equipo?): $($_.Exception.Message)"
+}
+
+# ---------------------------------------------------------
+# PASO 2: Ninite
+# ---------------------------------------------------------
+Step 2 "Instalando aplicaciones de Ninite"
 Get-ReleaseAsset $NiniteFile $NiniteExe
 Wait-Ninite $NiniteExe
 
 # ---------------------------------------------------------
-# PASO 2: Office 2019
+# PASO 3: Office 2019
 # ---------------------------------------------------------
-Step 2 "Instalando Office 2019"
+Step 3 "Instalando Office 2019"
 Get-ReleaseAsset $OfficeFile $OfficeExe
 if ($OfficeArgs) { Start-Process -FilePath $OfficeExe -ArgumentList $OfficeArgs -Wait }
 else             { Start-Process -FilePath $OfficeExe -Wait }
@@ -176,9 +228,9 @@ do {
 if (-not $instalado) { Write-Warning "No se detecta Word tras la instalación. Revisa Office manualmente." }
 
 # ---------------------------------------------------------
-# PASO 3: Navegadores (Chrome, Edge, Firefox)
+# PASO 4: Navegadores (Chrome, Edge, Firefox)
 # ---------------------------------------------------------
-Step 3 "Configurando Chrome, Edge y Firefox"
+Step 4 "Configurando Chrome, Edge y Firefox"
 
 # Chrome y Edge (políticas por registro)
 foreach ($b in @(
@@ -238,7 +290,10 @@ if ($ffDir) {
     "Homepage": { "URL": "$Home_URL", "Locked": false, "StartPage": "homepage" },
     "SearchEngines": {
       "Default": "Google",
-      "Remove": ["Bing", "DuckDuckGo", "Amazon.es", "Amazon.com", "eBay", "Wikipedia (es)", "Wikipedia (ca)", "Wikipedia (en)", "Qwant", "Ecosia", "Yahoo"]
+      "PreventInstalls": true,
+      "Remove": ["Bing", "DuckDuckGo", "DuckDuckGo Lite", "Amazon.es", "Amazon.com", "Amazon.co.uk", "eBay",
+                 "Wikipedia (es)", "Wikipedia (ca)", "Wikipedia (en)", "Qwant", "Qwant Junior", "Ecosia",
+                 "Yahoo", "Yahoo! Search", "Yandex", "Baidu", "Startpage", "Twitter"]
     }
   }
 }
@@ -250,9 +305,9 @@ if ($ffDir) {
 }
 
 # ---------------------------------------------------------
-# PASO 4: Eliminar bloatware de Windows 11
+# PASO 5: Eliminar bloatware de Windows 11
 # ---------------------------------------------------------
-Step 4 "Eliminando bloatware"
+Step 5 "Eliminando bloatware"
 $bloat = @(
     "Microsoft.BingNews", "Microsoft.BingWeather", "Microsoft.BingSearch",
     "Microsoft.GetHelp", "Microsoft.Getstarted", "Microsoft.MicrosoftOfficeHub",
@@ -279,9 +334,9 @@ foreach ($app in $bloat) {
 }
 
 # ---------------------------------------------------------
-# PASO 5: Sonidos del sistema (esquema "Sin sonido")
+# PASO 6: Sonidos del sistema (esquema "Sin sonido")
 # ---------------------------------------------------------
-Step 5 "Desactivando los sonidos del sistema"
+Step 6 "Desactivando los sonidos del sistema"
 Set-ItemProperty -Path "HKCU:\AppEvents\Schemes" -Name "(default)" -Value ".None"
 Get-ChildItem -Path "HKCU:\AppEvents\Schemes\Apps" -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.PSChildName -eq ".Current" } |
@@ -292,9 +347,9 @@ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "Disab
 Write-Host "Sonidos desactivados para el usuario actual."
 
 # ---------------------------------------------------------
-# PASO 6: Plan de energía
+# PASO 7: Plan de energía
 # ---------------------------------------------------------
-Step 6 "Configurando el plan de energía"
+Step 7 "Configurando el plan de energía"
 $esPortatil = switch ($TipoEquipo) {
     "pc"       { $false }
     "portatil" { $true }
@@ -321,9 +376,9 @@ if ($esPortatil) {
 Write-Host "Plan de energía configurado."
 
 # ---------------------------------------------------------
-# PASO 7: Arranque y servicios (equivalente a msconfig)
+# PASO 8: Arranque y servicios (equivalente a msconfig)
 # ---------------------------------------------------------
-Step 7 "Configurando arranque y servicios"
+Step 8 "Configurando arranque y servicios"
 $DataDir = Join-Path $env:ProgramData "InstalacionBasica"
 New-Item -Path $DataDir -ItemType Directory -Force | Out-Null
 
@@ -418,9 +473,9 @@ if ($copia.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 8: Apps de inicio (todas deshabilitadas salvo el antivirus)
+# PASO 9: Apps de inicio (todas deshabilitadas salvo el antivirus)
 # ---------------------------------------------------------
-Step 8 "Deshabilitando apps de inicio"
+Step 9 "Deshabilitando apps de inicio"
 # Se marcan como "Deshabilitado" igual que hace el Administrador de tareas (se pueden reactivar allí)
 $bytesOff = [byte[]](3,0,0,0) + [BitConverter]::GetBytes([DateTime]::UtcNow.ToFileTimeUtc())
 $apr = "SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved"
@@ -464,9 +519,9 @@ foreach ($f in $carpetas) {
 }
 
 # ---------------------------------------------------------
-# PASO 9: Aplicaciones predeterminadas (Chrome + Acrobat)
+# PASO 10: Aplicaciones predeterminadas (Chrome + Acrobat)
 # ---------------------------------------------------------
-Step 9 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
+Step 10 "Estableciendo Chrome y Adobe Acrobat como predeterminados"
 # Windows 11 bloquea (UCPD.sys) los cambios por script en el registro del usuario, pero
 # permite la política oficial "DefaultAssociationsConfiguration" (se aplica al iniciar sesión).
 $assocDir = Join-Path $env:ProgramData "InstalacionBasica"
@@ -492,9 +547,9 @@ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "DefaultAssociationsC
 Write-Host "Asociaciones configuradas. Se aplicarán al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 # ---------------------------------------------------------
-# PASO 10: Barra de tareas (Edge, Chrome, Firefox, Explorador de archivos)
+# PASO 11: Barra de tareas (Edge, Chrome, Firefox, Explorador de archivos)
 # ---------------------------------------------------------
-Step 10 "Anclando apps en la barra de tareas"
+Step 11 "Anclando apps en la barra de tareas"
 # Método oficial de Microsoft: XML de diseño de la barra + política "Start Layout".
 # Se aplica al cerrar sesión / reiniciar y sustituye los iconos anclados por defecto.
 $menuInicio = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"
@@ -535,9 +590,27 @@ Set-Reg $polExplorer "LockedStartLayout" 1 "DWord"
 Write-Host "Barra de tareas configurada: Edge, Chrome, Firefox, Explorador. Se aplica al reiniciar o cerrar sesión." -ForegroundColor Yellow
 
 # ---------------------------------------------------------
-# PASO 11: Comprobar drivers
+# PASO 12: Actualizar apps de Microsoft Store
 # ---------------------------------------------------------
-Step 11 "Comprobando drivers"
+Step 12 "Actualizando apps de Microsoft Store"
+$winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+if (-not $winget) {
+    Write-Warning "winget no está disponible; actualiza las apps a mano desde Microsoft Store > Biblioteca."
+} else {
+    Write-Host "Buscando y actualizando apps de Microsoft Store (puede tardar varios minutos)..."
+    try {
+        & winget.exe upgrade --all --source msstore --silent --accept-source-agreements --accept-package-agreements
+        if ($LASTEXITCODE -eq 0) { Write-Host "Apps de Microsoft Store actualizadas." -ForegroundColor Green }
+        else { Write-Warning "winget terminó con código $LASTEXITCODE (puede que no hubiera nada que actualizar o que alguna app no se pudiera actualizar)." }
+    } catch {
+        Write-Warning "No se pudieron actualizar las apps de Microsoft Store: $($_.Exception.Message)"
+    }
+}
+
+# ---------------------------------------------------------
+# PASO 13: Comprobar drivers (penúltimo paso)
+# ---------------------------------------------------------
+Step 13 "Comprobando drivers"
 $avisoDrivers = @()
 $textoError = @{
     1 = "mal configurado"; 3 = "driver dañado o falta de memoria"; 10 = "no puede iniciarse"
@@ -577,9 +650,9 @@ if ($avisoDrivers.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 12: Limpieza de temporales (siempre el último paso)
+# PASO 14: Limpieza de temporales (siempre el último paso)
 # ---------------------------------------------------------
-Step 12 "Limpiando archivos temporales"
+Step 14 "Limpiando archivos temporales"
 $carpetasTemp = @(
     (Join-Path $env:SystemRoot "Temp"),
     (Join-Path $env:SystemRoot "Prefetch"),
@@ -596,5 +669,5 @@ foreach ($carpeta in $carpetasTemp) {
 Write-Host ""
 Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
 if ($avisoDrivers.Count -gt 0) {
-    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 11." -ForegroundColor Red
+    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 13." -ForegroundColor Red
 }
