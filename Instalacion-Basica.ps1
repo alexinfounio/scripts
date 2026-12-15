@@ -367,6 +367,26 @@ function Get-ExePath([string]$pathName) {
     return [Environment]::ExpandEnvironmentVariables($e)
 }
 
+# Replica lo que hace msconfig al desmarcar un servicio: guarda en el registro su tipo de inicio
+# original (0=Boot, 1=System, 2=Automático, 3=Manual) y la fecha. Así sigue apareciendo en msconfig,
+# desmarcado y con fecha, y se puede volver a marcar (o usar "Habilitar todos") para restaurarlo.
+function Register-MsConfigServicio([string]$nombre, [string]$modo) {
+    $tipo = switch ($modo) { "Boot" { 0 } "System" { 1 } "Auto" { 2 } "Manual" { 3 } default { 3 } }
+    $ruta  = "HKLM:\SOFTWARE\Microsoft\Shared Tools\MSConfig\services\$nombre"
+    $ahora = Get-Date
+    try {
+        Set-Reg $ruta $nombre   $tipo        "DWord"
+        Set-Reg $ruta "YEAR"    $ahora.Year   "DWord"
+        Set-Reg $ruta "MONTH"   $ahora.Month  "DWord"
+        Set-Reg $ruta "DAY"     $ahora.Day    "DWord"
+        Set-Reg $ruta "HOUR"    $ahora.Hour   "DWord"
+        Set-Reg $ruta "MINUTE"  $ahora.Minute "DWord"
+        Set-Reg $ruta "SECOND"  $ahora.Second "DWord"
+    } catch {
+        Write-Warning "  no se pudo registrar en msconfig: $nombre"
+    }
+}
+
 $copia = @()
 $servicios = Get-CimInstance Win32_Service | Where-Object { $_.StartMode -ne "Disabled" }
 foreach ($svc in $servicios) {
@@ -385,6 +405,7 @@ foreach ($svc in $servicios) {
     $modoOriginal = if ($svc.StartMode -eq "Auto") { "Automatic" } else { $svc.StartMode }
     try {
         Set-Service -Name $svc.Name -StartupType Disabled -ErrorAction Stop
+        Register-MsConfigServicio $svc.Name $svc.StartMode
         $copia += [pscustomobject]@{ Name = $svc.Name; DisplayName = $svc.DisplayName; StartMode = $modoOriginal }
         Write-Host "  deshabilitado: $($svc.DisplayName)"
     } catch {
