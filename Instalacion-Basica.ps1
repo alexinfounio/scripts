@@ -19,7 +19,8 @@ $GH_Tag      = "v1"                    # etiqueta del Release
 $NiniteFile  = "ninite.exe"            # nombre del archivo dentro del Release
 $OfficeFile  = "Office2019.exe"         # nombre del archivo dentro del Release
 $OfficeArgs  = ""                      # Argumentos de instalación silenciosa si tu exe los admite
-$SupremoFile = "Supremo.exe"          # Supremo portable: súbelo al mismo Release; se copia al escritorio
+$SupremoUrl  = "https://assets.nanosystems.com/public/download/Supremo.exe"   # Supremo portable (siempre la última versión)
+$SupremoFile = "Supremo.exe"          # nombre con el que se deja en el escritorio
 $Home_URL    = "https://www.google.com/?hl=ca"
 $Search_URL  = "https://www.google.com/search?q={searchTerms}&hl=ca"
 $BloquearBuscadorChrome = $true    # $true = Google fijo (el usuario no puede cambiarlo)
@@ -638,10 +639,16 @@ foreach ($d in $escritorios) {
         }
 }
 
-# Supremo (portable): se descarga del Release y se deja en el escritorio
+# Supremo (portable): se descarga siempre la última versión y se deja en el escritorio
 $supremoDestino = Join-Path ([Environment]::GetFolderPath("Desktop")) $SupremoFile
 try {
-    Get-ReleaseAsset $SupremoFile $supremoDestino
+    Write-Host "Descargando Supremo ..."
+    & curl.exe -L -s -S --fail -o $supremoDestino $SupremoUrl
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $supremoDestino)) { throw "Falló la descarga desde $SupremoUrl" }
+    if ((Get-Item $supremoDestino).Length -lt 100KB) {
+        Remove-Item $supremoDestino -Force -ErrorAction SilentlyContinue
+        throw "El archivo descargado es demasiado pequeño (no parece el ejecutable de Supremo)"
+    }
     Write-Host "Supremo añadido al escritorio." -ForegroundColor Green
 } catch {
     Write-Warning "No se pudo añadir Supremo al escritorio: $($_.Exception.Message)"
