@@ -1,9 +1,10 @@
 #Requires -RunAsAdministrator
 <#
-  Instalación básica de Windows 11  -  VERSIÓN DE PRUEBAS (sin Ninite ni Office, sin token)
+  Instalación básica de Windows 11  -  VERSIÓN DE PRUEBAS (sin Ninite ni Office; token opcional solo para Supremo)
   Orden: 1) Desactivar BitLocker  2) Ninite  3) Office 2019  4) Navegadores  5) Bloatware  6) Sonidos  7) Energía
          8) Arranque/servicios  9) Apps de inicio  10) Predeterminados  11) Barra de tareas
-         12) Actualizar apps de Microsoft Store  13) Comprobar drivers  14) Limpieza de temporales (siempre los dos últimos)
+         12) Actualizar apps de Microsoft Store  13) Escritorio y Supremo
+         14) Comprobar drivers  15) Limpieza de temporales (siempre los dos últimos)
 
   Uso (PowerShell como administrador):
     irm https://raw.githubusercontent.com/alexinfounio/scripts/main/Instalacion-Basica.ps1 | iex
@@ -18,6 +19,7 @@ $GH_Tag      = "v1"                    # etiqueta del Release
 $NiniteFile  = "ninite.exe"            # nombre del archivo dentro del Release
 $OfficeFile  = "Office2019.exe"         # nombre del archivo dentro del Release
 $OfficeArgs  = ""                      # Argumentos de instalación silenciosa si tu exe los admite
+$SupremoFile = "Supremo.exe"          # Supremo portable: súbelo al mismo Release; se copia al escritorio
 $Home_URL    = "https://www.google.com/?hl=ca"
 $Search_URL  = "https://www.google.com/search?q={searchTerms}&hl=ca"
 $BloquearBuscadorChrome = $true    # $true = Google fijo (el usuario no puede cambiarlo)
@@ -42,7 +44,9 @@ New-Item -Path $WorkDir -ItemType Directory -Force | Out-Null
 $NiniteExe  = Join-Path $WorkDir $NiniteFile
 $OfficeExe  = Join-Path $WorkDir $OfficeFile
 
-# (Versión de pruebas: no se descarga nada, no hace falta token)
+# (Versión de pruebas) Token opcional: solo hace falta para descargar Supremo.
+# Si quieres probar ese paso, define antes  $env:GH_TOKEN = "..."  ; si no, se avisa y se sigue.
+$Token = ($env:GH_TOKEN -replace '[^\x21-\x7E]', '')
 
 function Get-ReleaseAsset($nombre, $destino) {
     Write-Host "Descargando $nombre ..."
@@ -581,9 +585,47 @@ if (-not $winget) {
 }
 
 # ---------------------------------------------------------
-# PASO 13: Comprobar drivers (penúltimo paso)
+# PASO 13: Escritorio limpio (Papelera, Este equipo y carpeta de usuario) + Supremo
 # ---------------------------------------------------------
-Step 13 "Comprobando drivers"
+Step 13 "Preparando el escritorio"
+
+# Iconos del sistema visibles en el escritorio (0 = mostrar)
+$rutaIconos = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"
+$iconosEscritorio = [ordered]@{
+    "{645FF040-5081-101B-9F08-00AA002F954E}" = "Papelera de reciclaje"
+    "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" = "Este equipo"
+    "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" = "Carpeta del usuario"
+}
+foreach ($clsid in $iconosEscritorio.Keys) {
+    Set-Reg $rutaIconos $clsid 0 "DWord"
+    Write-Host "  icono visible: $($iconosEscritorio[$clsid])"
+}
+
+# Quitar los accesos directos (.lnk y .url) del escritorio del usuario y del escritorio público
+$escritorios = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("CommonDesktopDirectory")) |
+               Where-Object { $_ } | Select-Object -Unique
+foreach ($d in $escritorios) {
+    Get-ChildItem -LiteralPath $d -Force -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -in ".lnk", ".url" } |
+        ForEach-Object {
+            Write-Host "  quitando acceso directo: $($_.Name)"
+            Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+        }
+}
+
+# Supremo (portable): se descarga del Release y se deja en el escritorio
+$supremoDestino = Join-Path ([Environment]::GetFolderPath("Desktop")) $SupremoFile
+try {
+    Get-ReleaseAsset $SupremoFile $supremoDestino
+    Write-Host "Supremo añadido al escritorio." -ForegroundColor Green
+} catch {
+    Write-Warning "No se pudo añadir Supremo al escritorio: $($_.Exception.Message)"
+}
+
+# ---------------------------------------------------------
+# PASO 14: Comprobar drivers (penúltimo paso)
+# ---------------------------------------------------------
+Step 14 "Comprobando drivers"
 $avisoDrivers = @()
 $textoError = @{
     1 = "mal configurado"; 3 = "driver dañado o falta de memoria"; 10 = "no puede iniciarse"
@@ -623,9 +665,9 @@ if ($avisoDrivers.Count -gt 0) {
 }
 
 # ---------------------------------------------------------
-# PASO 14: Limpieza de temporales (siempre el último paso)
+# PASO 15: Limpieza de temporales (siempre el último paso)
 # ---------------------------------------------------------
-Step 14 "Limpiando archivos temporales"
+Step 15 "Limpiando archivos temporales"
 $carpetasTemp = @(
     (Join-Path $env:SystemRoot "Temp"),
     (Join-Path $env:SystemRoot "Prefetch"),
@@ -642,5 +684,5 @@ foreach ($carpeta in $carpetasTemp) {
 Write-Host ""
 Write-Host "Instalación básica completada. REINICIA el equipo para aplicar los predeterminados." -ForegroundColor Green
 if ($avisoDrivers.Count -gt 0) {
-    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 13." -ForegroundColor Red
+    Write-Host "RECUERDA: faltan drivers o hay drivers sin actualizar ($($avisoDrivers.Count)). Revisa el paso 14." -ForegroundColor Red
 }
